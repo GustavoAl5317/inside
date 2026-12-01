@@ -91,10 +91,16 @@ export function ServiceCustomersTab({ form }: ServiceCustomersTabProps) {
       toast.error("Este cliente não veio da base do Bitrix. Remova e adicione de novo pela busca.")
       return
     }
-    const { success, ...dados } = await getBitrixCompanyDetailsAction(id)
+    const { success, cortadosDaReceita, ...dados } = await getBitrixCompanyDetailsAction(id)
     if (!success || !dados.name) {
       toast.error("Não foi possível ler o cadastro no Bitrix.")
       return
+    }
+    if (cortadosDaReceita?.length) {
+      toast.info(`${cortadosDaReceita.join(', ')} veio da Receita e foi cortado no limite do Omie.`, {
+        description: 'O endereço do requisito no Bitrix está em texto livre, por isso o app usa o da Receita.',
+        duration: 10000,
+      })
     }
     const atualizado = {
       ...entry.customer, ...dados,

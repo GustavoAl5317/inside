@@ -44,6 +44,20 @@ export interface CampoExcedido extends LimiteCampo {
   valor: string
 }
 
+/**
+ * Corta o texto no limite do Omie para o campo, no último espaço antes do
+ * limite (sem palavra pela metade). Só para dado que não vem do Bitrix, como o
+ * endereço completado pela Receita: esse não tem onde ser corrigido na origem.
+ */
+export function cortarNoLimite(campo: LimiteCampo['campo'], valor: string): string {
+  const limite = OMIE_LIMITES_EMPRESA.find(l => l.campo === campo)?.limite
+  const v = String(valor ?? '').trim()
+  if (!limite || v.length <= limite) return v
+  const corte = v.slice(0, limite + 1)
+  const espaco = corte.lastIndexOf(' ')
+  return (espaco > 0 ? corte.slice(0, espaco) : v.slice(0, limite)).trim()
+}
+
 /** Campos da empresa acima do limite do Omie. Lista vazia = cadastro passa. */
 export function camposExcedidos(company: any): CampoExcedido[] {
   const fora: CampoExcedido[] = []

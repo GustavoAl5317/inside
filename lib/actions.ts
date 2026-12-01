@@ -292,7 +292,8 @@ export async function getBitrixCompanyDetailsAction(companyId: number) {
     // precisa do objeto com as mesmas chaves nos dois ramos.
     return { success: false, cnpj: '', name: '', email: '', phone: '',
       address: '', number: '', complement: '', neighborhood: '',
-      city: '', state: '', zipCode: '', stateRegistration: '', contactName: '' }
+      city: '', state: '', zipCode: '', stateRegistration: '', contactName: '',
+      cortadosDaReceita: [] as string[] }
   }
 }
 

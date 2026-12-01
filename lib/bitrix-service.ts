@@ -2,6 +2,7 @@ import { formatCNPJ, normalizeCNPJDigits } from './utils'
 import { proximoNumeroOc, type CamposFinanceiros } from './oc-numbers'
 import { casaBusca, termoPrincipal } from './busca'
 import { consultarCnpj } from './cnpj-lookup'
+import { cortarNoLimite, OMIE_LIMITES_EMPRESA } from './omie-limites'
 
 interface BitrixDeal {
   id: string;
@@ -812,10 +813,12 @@ export class BitrixService {
     address: string; number: string; complement: string; neighborhood: string;
     city: string; state: string; zipCode: string; stateRegistration: string;
     contactName: string;
+    /** Campos vindos da Receita que foram cortados no limite do Omie (rótulos). */
+    cortadosDaReceita: string[];
   }> {
     const empty = { cnpj: '', name: '', email: '', phone: '', address: '', number: '',
       complement: '', neighborhood: '', city: '', state: '', zipCode: '',
-      stateRegistration: '', contactName: '' }
+      stateRegistration: '', contactName: '', cortadosDaReceita: [] as string[] }
     try {
       // 1. Dados básicos da empresa
       const cj: any = await bGet(`/crm.company.get.json?id=${companyId}`)
@@ -902,6 +905,13 @@ export class BitrixService {
       // 3b. Endereço em texto livre ou incompleto: completa com a Receita pelo
       // CNPJ. No texto livre a Receita substitui o bloco inteiro; num endereço
       // estruturado só preenche o que faltar.
+      //
+      // O que vem da Receita não tem onde ser corrigido no Bitrix: corrigir o
+      // texto livre do requisito não muda nada, porque ele é trocado de novo
+      // pela Receita. Por isso o que passa do limite do Omie é cortado aqui
+      // (Banco Pine: complemento da Receita com 68 de 60 caracteres). O que vem
+      // do próprio Bitrix não é cortado: o alerta do card aponta para lá.
+      const daReceita = new Set<'address' | 'number' | 'complement' | 'neighborhood' | 'city'>()
       if (cnpj && (enderecoTextoLivre || !address || !city || !state || !zipCode)) {
         const rf = await consultarCnpj(cnpj)
         if (rf.success && rf.address) {
@@ -909,20 +919,32 @@ export class BitrixService {
             address      = rf.address
             number       = rf.number       || ''
             complement   = rf.complement   || ''
-            neighborhood = rf.neighborhood || neighborhood
-            city         = rf.city         || city
+            daReceita.add('address').add('number').add('complement')
+            if (rf.neighborhood) { neighborhood = rf.neighborhood; daReceita.add('neighborhood') }
+            if (rf.city)         { city         = rf.city;         daReceita.add('city') }
             state        = rf.state        || state
             zipCode      = rf.zipCode      || zipCode
           } else {
-            if (!address)      { address = rf.address; number = number || rf.number || '' }
-            if (!complement)   complement   = rf.complement   || ''
-            if (!neighborhood) neighborhood = rf.neighborhood || ''
-            if (!city)         city         = rf.city         || ''
+            if (!address)      { address = rf.address; daReceita.add('address')
+                                 if (!number) { number = rf.number || ''; daReceita.add('number') } }
+            if (!complement)   { complement   = rf.complement   || ''; daReceita.add('complement') }
+            if (!neighborhood) { neighborhood = rf.neighborhood || ''; daReceita.add('neighborhood') }
+            if (!city)         { city         = rf.city         || ''; daReceita.add('city') }
             if (!state)        state        = rf.state        || ''
             if (!zipCode)      zipCode      = rf.zipCode      || ''
           }
         }
       }
+      const campos = { address, number, complement, neighborhood, city }
+      const cortadosDaReceita: string[] = []
+      for (const campo of daReceita) {
+        const cortado = cortarNoLimite(campo, campos[campo])
+        if (cortado !== campos[campo].trim()) {
+          campos[campo] = cortado
+          cortadosDaReceita.push(OMIE_LIMITES_EMPRESA.find(l => l.campo === campo)?.label ?? campo)
+        }
+      }
+      ;({ address, number, complement, neighborhood, city } = campos)
 
       // 4. Contato vinculado — neste portal é onde telefone e e-mail realmente existem.
       if (!contactName || !phone || !email) {
@@ -944,7 +966,7 @@ export class BitrixService {
       }
 
       return { cnpj, name, email, phone, address, number, complement, neighborhood,
-        city, state, zipCode, stateRegistration: stateReg, contactName }
+        city, state, zipCode, stateRegistration: stateReg, contactName, cortadosDaReceita }
     } catch (err) {
       console.error('Erro ao buscar dados completos da empresa CRM:', err)
       return empty

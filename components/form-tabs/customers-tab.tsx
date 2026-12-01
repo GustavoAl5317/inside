@@ -93,7 +93,7 @@ export function CustomerDialog({
     setSelected(empresa); setError("")
     if (empresa?.detalhado) return
     setDetailLoading(true)
-    const { success, ...dados } = await getBitrixCompanyDetailsAction(Number(empresa.id))
+    const { success, cortadosDaReceita: _cortados, ...dados } = await getBitrixCompanyDetailsAction(Number(empresa.id))
     if (!success) {
       setDetailLoading(false)
       setError("Não foi possível carregar os dados da empresa no Bitrix.")
@@ -706,10 +706,18 @@ function CustomerCard({
     }
     setRecarregando(true)
     try {
-      const { success, ...dados } = await getBitrixCompanyDetailsAction(id)
+      const { success, cortadosDaReceita, ...dados } = await getBitrixCompanyDetailsAction(id)
       if (!success || !dados.name) {
         if (avisar) toast.error("Não foi possível ler o cadastro no Bitrix.")
         return
+      }
+      // Endereço completado pela Receita e cortado no limite do Omie: avisa o
+      // corte, que não aparece no alerta amarelo (o campo já cabe).
+      if (avisar && cortadosDaReceita?.length) {
+        toast.info(`${cortadosDaReceita.join(', ')} veio da Receita e foi cortado no limite do Omie.`, {
+          description: 'O endereço do requisito no Bitrix está em texto livre, por isso o app usa o da Receita.',
+          duration: 10000,
+        })
       }
       form.setValue(`${basePath}.customer`, {
         ...customer, ...dados,
