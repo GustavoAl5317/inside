@@ -947,15 +947,31 @@ export class BitrixService {
       ;({ address, number, complement, neighborhood, city } = campos)
 
       // 4. Contato vinculado — neste portal é onde telefone e e-mail realmente existem.
+      // O vínculo vem de crm.company.contact.items.get, que lista todos os
+      // contatos ligados à empresa. crm.contact.list com COMPANY_ID só acha quem
+      // tem esta empresa como principal: um contato que já pertencia a outra
+      // empresa e foi vinculado a esta ficava de fora (BRF Concórdia, 5199).
       if (!contactName || !phone || !email) {
-        const ctj: any = await bPost('/crm.contact.list.json', {
-          filter: { COMPANY_ID: companyId },
-          select: ['ID', 'NAME', 'LAST_NAME', 'PHONE', 'EMAIL'],
-          order: { ID: 'ASC' },
-        }).catch(() => ({}))
-        const contacts: any[] = Array.isArray(ctj?.result) ? ctj.result : []
-        if (contacts.length > 0) {
-          const ct = contacts[0]
+        let ct: any = null
+        const lj: any = await bGet(`/crm.company.contact.items.get.json?id=${companyId}`).catch(() => ({}))
+        const vinculos: any[] = Array.isArray(lj?.result) ? lj.result : []
+        const escolhido = [...vinculos].sort((a, b) =>
+          (a.IS_PRIMARY === 'Y' ? 0 : 1) - (b.IS_PRIMARY === 'Y' ? 0 : 1)
+          || Number(a.SORT ?? 0) - Number(b.SORT ?? 0)
+          || Number(a.CONTACT_ID) - Number(b.CONTACT_ID))[0]
+        if (escolhido?.CONTACT_ID) {
+          const cj2: any = await bGet(`/crm.contact.get.json?id=${Number(escolhido.CONTACT_ID)}`).catch(() => ({}))
+          ct = cj2?.result ?? null
+        }
+        if (!ct) {
+          const ctj: any = await bPost('/crm.contact.list.json', {
+            filter: { COMPANY_ID: companyId },
+            select: ['ID', 'NAME', 'LAST_NAME', 'PHONE', 'EMAIL'],
+            order: { ID: 'ASC' },
+          }).catch(() => ({}))
+          ct = Array.isArray(ctj?.result) ? ctj.result[0] ?? null : null
+        }
+        if (ct) {
           if (!contactName) {
             contactName = [ct.NAME, ct.LAST_NAME].map((x: any) => String(x || '').trim())
               .filter(Boolean).join(' ')
