@@ -1153,6 +1153,30 @@ export class BitrixService {
         }
       }
 
+      // Busca tolerante: o filtro do Bitrix e substring exata, entao um hifen a
+      // menos ou um espaco a mais ("PS-XDSA-CLD-ENTSINGL- SITE") nao acha nada.
+      // Sem resultado, busca pelos maiores pedacos do texto e fica so com quem
+      // casa ignorando tudo que nao e letra ou numero.
+      const normaliza = (s: string) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+      const alvo = normaliza(q)
+      if (byId.size === 0 && alvo.length >= 4) {
+        const pedacos = [...new Set(q.split(/[^A-Za-z0-9]+/).filter(t => t.length >= 3))]
+          .sort((a, b) => b.length - a.length)
+          .slice(0, 3)
+        const extras = await Promise.all(pedacos.flatMap(t => [
+          bPost('/crm.product.list.json', { select, filter: { '%NAME': t }, start: 0 }),
+          bPost('/crm.product.list.json', { select, filter: { [`%${P.sku}`]: t }, start: 0 }),
+        ].map(pr => pr.catch(() => ({ result: [] as any[] })))))
+        for (const r of extras as any[]) {
+          for (const p of (Array.isArray(r?.result) ? r.result : [])) {
+            if (p?.ID == null) continue
+            const casa = normaliza(p.NAME).includes(alvo)
+              || normaliza(BitrixService.propValue(p[P.sku])).includes(alvo)
+            if (casa) byId.set(String(p.ID), p)
+          }
+        }
+      }
+
       const labelOf = (propKey: string, raw: any): string => {
         const v = BitrixService.propValue(raw)
         if (!v) return ''
