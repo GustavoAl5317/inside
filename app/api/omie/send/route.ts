@@ -826,7 +826,9 @@ async function upsertOC(
     cDescricao: descricaoProduto(e),
     cNCM: normalizeNatureza(e.nature) === 'HW' ? normalizeNCM(e.ncm) : '00000000',
     cUnidade: 'UN', nQtde: Number(e.quantity ?? 1),
-    nValUnit: Number(e.unitCost ?? 0), nPesoLiq: 0, nPesoBruto: 0,
+    // Omie recusa item de OC com valor zero ("tag [nValUnit] é obrigatório").
+    // Item incluso sem custo (ex.: "Included" da Claroty) vai com 0,001.
+    nValUnit: Number(e.unitCost ?? 0) > 0 ? Number(e.unitCost) : 0.001, nPesoLiq: 0, nPesoBruto: 0,
   }))
 
   const lookupRetry = ctx().retryMax
