@@ -123,16 +123,43 @@ const productAllocationSchema = z.object({
   quantity:      z.number().min(0),
 })
 
+/**
+ * Cliente estrangeiro não tem CNPJ: no lugar dele vai o cadastro "EX" do Omie
+ * escolhido no card (components/form-tabs/cliente-estrangeiro). Sem estes campos
+ * no schema o zod os descartaria ao salvar.
+ */
+const clienteEstrangeiroFields = {
+  cnpj:                z.string(),
+  estrangeiro:         z.boolean().optional(),
+  clienteOmieExterior: z.object({
+    filial:     z.enum(['barueri', 'es']),
+    codigo:     z.number(),
+    razao:      z.string(),
+    codigoPais: z.string().optional(),
+  }).optional(),
+}
+
+const cnpjOuEstrangeiro = (c: { cnpj: string; estrangeiro?: boolean; clienteOmieExterior?: { codigo: number } }, ctx: z.RefinementCtx) => {
+  if (c.estrangeiro) {
+    if (!c.clienteOmieExterior?.codigo) {
+      ctx.addIssue({ code: "custom", path: ['clienteOmieExterior'], message: "Escolha o cadastro do cliente estrangeiro no Omie" })
+    }
+    return
+  }
+  if (!isCNPJComplete(c.cnpj)) ctx.addIssue({ code: "custom", path: ['cnpj'], message: "CNPJ deve ter 14 dígitos" })
+}
+
 const customerEntrySchema = z.object({
   localId:            z.string(),
   branch:             z.enum(['barueri', 'es']).default('barueri'),
   customer:           companySchema.extend({
+    ...clienteEstrangeiroFields,
     // Contato é obrigatório no cliente (e só nele): a OC precisa de alguém
     // nomeado do lado do cliente. No fornecedor segue opcional.
     contactName:   z.string().trim().min(1, "Informe o nome do contato do cliente"),
     isTaxpayer:    z.boolean().optional(),
     purchaseOrder: z.string().optional(),
-  }),
+  }).superRefine(cnpjOuEstrangeiro),
   productAllocations: z.array(productAllocationSchema),
   // Condicao de pagamento da venda para este cliente. Saiu da aba Negocio: cada
   // cliente pode ter um prazo, e a OV/OS dele vai com ele.
@@ -156,9 +183,10 @@ const serviceCustomerSchema = z.object({
   localId:  z.string(),
   branch:   z.enum(['barueri', 'es']).default('barueri'),
   customer: companySchema.extend({
+    ...clienteEstrangeiroFields,
     isTaxpayer:    z.boolean().optional(),
     purchaseOrder: z.string().optional(),
-  }),
+  }).superRefine(cnpjOuEstrangeiro),
   items: z.array(serviceItemSchema).min(1, "Adicione pelo menos um serviço"),
   salePaymentCondition: z.string().optional(),
   // Número de Ordem de Compra da OS de serviço Interatell (lista #35 do Bitrix).

@@ -397,11 +397,60 @@ async function avisaCadastroNovo(
   }).catch(() => {})
 }
 
+/**
+ * Chave do cliente nos caches do envio: filial + CNPJ, ou filial + código do
+ * cadastro "EX" do Omie quando o cliente é estrangeiro (não tem CNPJ).
+ */
+function chaveCliente(interatellCnpj: string, company: any): string {
+  const ext = company?.estrangeiro === true ? Number(company?.clienteOmieExterior?.codigo) : 0
+  return `${digits(interatellCnpj)}:${ext ? `EX${ext}` : digits(company?.cnpj ?? '')}`
+}
+
+/**
+ * Cliente estrangeiro: usa o cadastro "EX" escolhido no card, sem buscar por CNPJ.
+ * Confere que o código existe nesta filial e é mesmo do exterior antes de
+ * lançar pedido nele.
+ */
+async function clienteEstrangeiro(interatellCnpj: string, company: any, dealId: number): Promise<number> {
+  const ext = company?.clienteOmieExterior
+  const codigo = Number(ext?.codigo)
+  const nome = company?.name ?? 'Cliente estrangeiro'
+  if (!codigo) {
+    throw new Error(`Cliente "${nome}" está marcado como estrangeiro, mas sem cadastro do Omie escolhido. Escolha o cadastro no card e reenvie.`)
+  }
+  const filial: Filial = digits(interatellCnpj) === digits(CNPJ_ES) ? 'es' : 'barueri'
+  const nomeFilial = filial === 'es' ? 'ES' : 'Barueri'
+  if (ext.filial && ext.filial !== filial) {
+    throw new Error(`Cliente estrangeiro "${nome}" está ligado a "${ext.razao}" da filial ${ext.filial === 'es' ? 'ES' : 'Barueri'}, mas este pedido sai pela filial ${nomeFilial}. Cadastre o cliente no Omie da filial ${nomeFilial} e escolha de novo no card.`)
+  }
+  const c = await omieCall(interatellCnpj, OMIE_URL.CLIENTES, 'ConsultarCliente', { codigo_cliente_omie: codigo }, dealId, 'checkCliente')
+  if (c?.faultstring && isOmieRateLimitFault(c.faultstring)) {
+    throw new Error(`Omie temporariamente bloqueado por excesso de chamadas — aguarde alguns minutos e reenvie. (${c.faultstring})`)
+  }
+  const exterior = String(c?.estado ?? '').toUpperCase() === 'EX' || String(c?.exterior ?? '').toUpperCase() === 'S'
+  if (Number(c?.codigo_cliente_omie) !== codigo || !exterior) {
+    throw new Error(`Cliente estrangeiro "${nome}": o cadastro ${codigo} ("${ext?.razao ?? ''}") não foi achado como estrangeiro no Omie da filial ${nomeFilial}. ${c?.faultstring ?? ''}`.trim())
+  }
+  return codigo
+}
+
 async function ensureCliente(interatellCnpj: string, company: any, dealId: number): Promise<number> {
   const cnpj = digits(company?.cnpj ?? '')
-  const key  = `${digits(interatellCnpj)}:${cnpj}`
+  const key  = chaveCliente(interatellCnpj, company)
   const cache = ctx().clienteCache
   if (cache.has(key)) return cache.get(key)!
+
+  if (company?.estrangeiro === true) {
+    const codigo = await clienteEstrangeiro(interatellCnpj, company, dealId)
+    cache.set(key, codigo)
+    return codigo
+  }
+
+  // CNPJ vazio ou zerado casa no Omie com outro cadastro qualquer (com zeros, o
+  // Omie devolveu "GUIA DE ARRECADAÇÃO ESTADUAL"), e a OS sairia nele.
+  if (!/^(\d{11}|\d{14})$/.test(cnpj) || /^0+$/.test(cnpj)) {
+    throw new Error(`Cliente "${company?.name ?? ''}" sem CNPJ válido (${company?.cnpj || 'vazio'}). Se for estrangeiro, marque "Cliente estrangeiro" no card e escolha o cadastro do Omie.`)
+  }
 
   const check = await omieCall(interatellCnpj, OMIE_URL.CLIENTES, 'ListarClientes',
     { pagina: 1, registros_por_pagina: 5, apenas_importado_api: 'N', clientesFiltro: { cnpj_cpf: cnpj } },
@@ -1026,7 +1075,7 @@ function cidadePrestServ(city: unknown, state: unknown): string {
 function cidadeDaOS(interatellCnpj: string, cliente: any, filial: Filial): { cidade: string; doFilial: boolean } {
   const temUF = (v: string) => /\([A-Za-z]{2}\)\s*$/.test(v)
   const candidatos = [
-    ctx().clienteCidade.get(`${digits(interatellCnpj)}:${digits(cliente?.cnpj ?? '')}`) ?? '',
+    ctx().clienteCidade.get(chaveCliente(interatellCnpj, cliente)) ?? '',
     cidadePrestServ(cliente?.city, cliente?.state),
   ].map(v => String(v).trim())
 
@@ -1500,7 +1549,7 @@ async function processDeal(body: any, dealId: number) {
         const itens = itensDaFilial.filter(i => normalizeNatureza(i.nature) !== 'SRV')
 
         const branchCnpj = getBranchCnpj(filial, fallbackCnpj)
-        const codCliente = ctx().clienteCache.get(`${branchCnpj}:${digits(entry.customer?.cnpj)}`)
+        const codCliente = ctx().clienteCache.get(chaveCliente(branchCnpj, entry.customer))
         if (!codCliente) continue
 
         if (itens.length) {
@@ -1529,7 +1578,7 @@ async function processDeal(body: any, dealId: number) {
       // Filial escolhida no cliente de serviço; Barueri por padrão.
       const filial = filialDoServico(entry)
       const branchCnpj = getBranchCnpj(filial, fallbackCnpj)
-      const codCliente = ctx().clienteCache.get(`${branchCnpj}:${digits(entry.customer?.cnpj)}`)
+      const codCliente = ctx().clienteCache.get(chaveCliente(branchCnpj, entry.customer))
       if (!codCliente) continue
 
       // Serviço Interatell não tem fornecedor: sem prazo de compra, vale a

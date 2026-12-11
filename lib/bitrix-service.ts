@@ -1,7 +1,7 @@
 import { formatCNPJ, normalizeCNPJDigits } from './utils'
 import { proximoNumeroOc, type CamposFinanceiros } from './oc-numbers'
 import { casaBusca, termoPrincipal } from './busca'
-import { consultarCnpj } from './cnpj-lookup'
+import { consultarCep, consultarCnpj } from './cnpj-lookup'
 import { cortarNoLimite, OMIE_LIMITES_EMPRESA } from './omie-limites'
 
 interface BitrixDeal {
@@ -935,6 +935,29 @@ export class BitrixService {
           }
         }
       }
+      // 3c. Ainda sem cidade ou UF: a Receita não ajudou (cliente estrangeiro sem
+      // CNPJ, ou CNPJ não achado). Tira o CEP do texto livre ("... - CEP:37504-088")
+      // e completa pelo CEP. Foi o caso da GCI, de Itajubá.
+      if (!city || !state) {
+        const cepDoTexto = String(address).match(/\b(\d{5})-?(\d{3})\b/)
+        const cep = zipCode.length === 8 ? zipCode : cepDoTexto ? `${cepDoTexto[1]}${cepDoTexto[2]}` : ''
+        if (cep) {
+          const pc = await consultarCep(cep)
+          if (pc.success) {
+            if (!city)  city  = pc.city ?? ''
+            if (!state) state = pc.state ?? ''
+            if (!zipCode) zipCode = cep
+            if (!neighborhood) neighborhood = pc.neighborhood ?? ''
+            // O texto livre inteiro não cabe no logradouro do Omie: fica a rua do
+            // CEP e o número que vem logo depois da vírgula ("Av. Tiradentes, 251").
+            if (enderecoTextoLivre && pc.street) {
+              number  = String(address).match(/,\s*(\d+[A-Za-z]?)\b/)?.[1] ?? number
+              address = pc.street
+            }
+          }
+        }
+      }
+
       const campos = { address, number, complement, neighborhood, city }
       const cortadosDaReceita: string[] = []
       for (const campo of daReceita) {

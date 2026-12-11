@@ -17,6 +17,7 @@ import { toast } from "sonner"
 import { OmieLimitAlert } from "@/components/omie-limit-alert"
 import { abrirEmpresaBitrix } from "@/lib/bx24-open"
 import { camposExcedidos } from "@/lib/omie-limites"
+import { ClienteEstrangeiroBar } from "./cliente-estrangeiro"
 
 interface CustomersTabProps {
   form: UseFormReturn<any>
@@ -864,6 +865,12 @@ function CustomerCard({
           onChange={v => form.setValue(`${basePath}.salePaymentCondition`, v, { shouldDirty: true })}
         />
       </div>
+
+      <ClienteEstrangeiroBar
+        customer={customer}
+        filiais={filiaisDoCliente as ("barueri" | "es")[]}
+        onChange={patch => form.setValue(`${basePath}.customer`, { ...customer, ...patch }, { shouldDirty: true })}
+      />
 
       {/* O Omie recusa o envio no meio quando falta algum destes. */}
       {faltandoNoCadastro.length > 0 && (

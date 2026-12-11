@@ -9,6 +9,7 @@ import { CAMPOS_NUMERO_OC, naturezaCatalogo, preservaNumerosOc } from "./oc-numb
 import { garanteNumerosOc } from "./oc-numbers-bitrix"
 import { listOmieStock, compareStockWithCatalog, type CatalogEntry } from './omie-stock'
 import { listarFamiliasOmie } from './omie-familias'
+import { listarClientesExteriorOmie } from './omie-clientes-exterior'
 import { ProcessHistoryService } from "./process-history-service"
 import { unifiedLogService } from "./unified-log-service"
 import { getSessionUser } from "./auth-actions"
@@ -510,6 +511,18 @@ export async function getBitrixFamiliesFullAction(state?: string) {
     return { success: true as const, families }
   } catch (error) {
     return { success: false as const, families: [], error: String(error) }
+  }
+}
+
+/**
+ * Clientes estrangeiros do Omie (estado "EX"), das duas filiais. O card de um
+ * cliente sem CNPJ escolhe daqui o cadastro do Omie: ver lib/omie-clientes-exterior.
+ */
+export async function listarClientesExteriorAction() {
+  try {
+    return { success: true as const, clientes: await listarClientesExteriorOmie() }
+  } catch (error) {
+    return { success: false as const, clientes: [], error: error instanceof Error ? error.message : String(error) }
   }
 }
 

@@ -14,6 +14,7 @@ import { faltaNoCliente } from "@/lib/dados-obrigatorios"
 import { abrirEmpresaBitrix } from "@/lib/bx24-open"
 import { formatCurrency } from "@/lib/utils"
 import { CustomerDialog } from "./customers-tab"
+import { ClienteEstrangeiroBar } from "./cliente-estrangeiro"
 import { toast } from "sonner"
 
 interface ServiceCustomersTabProps {
@@ -261,6 +262,14 @@ export function ServiceCustomersTab({ form }: ServiceCustomersTabProps) {
                   className="h-7 text-xs max-w-xs bg-white"
                   value={form.watch(`serviceCustomers.${idx}.salePaymentCondition`) || ""}
                   onChange={v => form.setValue(`serviceCustomers.${idx}.salePaymentCondition`, v, { shouldDirty: true })}
+                />
+              </div>
+
+              <div className="mt-2 rounded-lg overflow-hidden">
+                <ClienteEstrangeiroBar
+                  customer={entry.customer}
+                  filiais={[entry.branch === "es" ? "es" : "barueri"]}
+                  onChange={patch => form.setValue(`serviceCustomers.${idx}.customer`, { ...entry.customer, ...patch }, { shouldDirty: true })}
                 />
               </div>
 
