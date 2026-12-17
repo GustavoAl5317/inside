@@ -786,6 +786,18 @@ async function findExistingOC(interatellCnpj: string, dealId: number, baseCode: 
   return null
 }
 
+/**
+ * numero_pedido da OV aceita no máximo 15 caracteres; o código de integração
+ * não tem esse limite. "OV-168-C17-ES-R1" (16) derrubou o IncluirPedido. Código
+ * que cabe vai como está; o que passa perde os hífens e "BAR" vira "B"
+ * ("OV168C17ESR1"). A OV existente é achada pelo código de integração, então o
+ * número diferente não atrapalha a atualização.
+ */
+function numeroPedidoOV(codigo: string): string {
+  if (codigo.length <= 15) return codigo
+  return codigo.replace(/-BAR(?=-|$)/, '-B').replace(/-/g, '').slice(0, 15)
+}
+
 async function findExistingOV(interatellCnpj: string, dealId: number, baseCode: string, retryCount: number, legacyBase?: string, forcar = false) {
   if (!ctx().buscarPedidos && !forcar) return null
   // legacyBase: codigo usado antes da OV passar a ser por filial. Sem ele, um
@@ -982,7 +994,7 @@ async function upsertOV(
   const cabecalhoCreate = {
     codigo_cliente: codCliente, codigo_pedido_integracao: createCode,
     data_previsao: toOmieDate(prazoEntrega || business?.deliveryDeadline || business?.expectedBillingDate),
-    etapa: '10', numero_pedido: createCode,
+    etapa: '10', numero_pedido: numeroPedidoOV(createCode),
     codigo_parcela: codParc,
     quantidade_itens: hwItems.length,
   }
