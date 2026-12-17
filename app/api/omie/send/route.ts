@@ -777,7 +777,8 @@ function parseOCConsultResponse(existing: any, intCode: string) {
 
 async function findExistingOC(interatellCnpj: string, dealId: number, baseCode: string, retryCount: number, forcar = false) {
   if (!ctx().buscarPedidos && !forcar) return null
-  for (const cCodIntPed of integrationLookupCodes(baseCode, retryCount)) {
+  const codigos = integrationLookupCodes(baseCode, retryCount).map(c => cabeNoLimite(c, LIMITE_OMIE.codigoOC))
+  for (const cCodIntPed of [...new Set(codigos)]) {
     const existing = await omieCall(interatellCnpj, OMIE_URL.PEDIDOS_COMPRA, 'ConsultarPedCompra',
       { cCodIntPed }, dealId, 'checkOC')
     const parsed = parseOCConsultResponse(existing, cCodIntPed)
@@ -787,15 +788,43 @@ async function findExistingOC(interatellCnpj: string, dealId: number, baseCode: 
 }
 
 /**
- * numero_pedido da OV aceita no máximo 15 caracteres; o código de integração
- * não tem esse limite. "OV-168-C17-ES-R1" (16) derrubou o IncluirPedido. Código
- * que cabe vai como está; o que passa perde os hífens e "BAR" vira "B"
- * ("OV168C17ESR1"). A OV existente é achada pelo código de integração, então o
- * número diferente não atrapalha a atualização.
+ * Limites do Omie para os códigos que o próprio app gera, tirados da
+ * documentação de cada API (app.omie.com.br/api/v1/...), conferida em 17/12/2026:
+ *
+ *   produtos/pedido       numero_pedido 15, codigo_pedido_integracao 60,
+ *                         numero_pedido_cliente 30, codigo_item_integracao 30
+ *   produtos/pedidocompra cCodIntPed 20, cCodIntItem 20, cCodIntProd 20
+ *   servicos/os           cCodIntOS 60, cNumPedido 30
+ *   geral/clientes        codigo_cliente_integracao 60
+ *
+ * Os códigos crescem com o id do negócio, o índice do cliente ou grupo, a
+ * filial e o "-R1" do reenvio. "OV-168-C17-ES-R1" (16) passou do numero_pedido
+ * e derrubou o IncluirPedido do negócio de 42 clientes. Todo código gerado
+ * passa por cabeNoLimite antes de ir ao Omie.
  */
+const LIMITE_OMIE = {
+  numeroPedidoOV:    15,
+  codigoOC:          20,
+  numeroPedidoCliente: 30,
+} as const
+
+/**
+ * Código que cabe vai como está, para não mudar o que já existe no Omie. O que
+ * passa perde os hífens e "BAR" vira "B" ("OV-168-C17-ES-R1" → "OV168C17ESR1").
+ * É determinístico: a busca do pedido existente aplica a mesma regra e acha o
+ * mesmo código.
+ */
+function cabeNoLimite(codigo: string, limite: number): string {
+  if (codigo.length <= limite) return codigo
+  const compacto = codigo.replace(/-BAR(?=-|$)/, '-B').replace(/-/g, '')
+  if (compacto.length <= limite) return compacto
+  // Ainda grande: fica o fim, que distingue cliente, filial e reenvio.
+  return compacto.slice(-limite)
+}
+
+/** numero_pedido da OV. A OV existente é achada pelo código de integração. */
 function numeroPedidoOV(codigo: string): string {
-  if (codigo.length <= 15) return codigo
-  return codigo.replace(/-BAR(?=-|$)/, '-B').replace(/-/g, '').slice(0, 15)
+  return cabeNoLimite(codigo, LIMITE_OMIE.numeroPedidoOV)
 }
 
 async function findExistingOV(interatellCnpj: string, dealId: number, baseCode: string, retryCount: number, legacyBase?: string, forcar = false) {
@@ -877,7 +906,11 @@ async function upsertOC(
   const ocItems = agrupaIguais(items.filter(i => normalizeNatureza(i.nature) !== 'SRV'))
   if (!ocItems.length || !codDistribuidor) return null
   const baseCode = `OC-${dealId}-G${groupIdx}${sufixo}`
-  const createCode = opts.isUpdate ? baseCode : `${baseCode}${opts.retryCount > 0 ? `-R${opts.retryCount}` : ''}`
+  // cCodIntPed tem no máximo 20 caracteres (ver LIMITE_OMIE).
+  const createCode = cabeNoLimite(
+    opts.isUpdate ? baseCode : `${baseCode}${opts.retryCount > 0 ? `-R${opts.retryCount}` : ''}`,
+    LIMITE_OMIE.codigoOC,
+  )
 
   const produtosUpsert = ocItems.map((e, i) => ({
     cCodIntItem: String(i + 1),
@@ -894,7 +927,7 @@ async function upsertOC(
 
   const lookupRetry = ctx().retryMax
   const found = await findExistingOC(interatellCnpj, dealId, baseCode, lookupRetry)
-  const intCode = found?.intCode ?? (opts.isUpdate ? baseCode : createCode)
+  const intCode = found?.intCode ?? createCode
 
   const res = await omieCall(interatellCnpj, OMIE_URL.PEDIDOS_COMPRA, 'UpsertPedCompra', {
     cabecalho_upsert: {
@@ -1003,7 +1036,7 @@ async function upsertOV(
     consumidor_final: 'S', enviar_email: 'N',
     // Numero do pedido de compra do cliente. Sem ele o Omie ficava com o codigo
     // de integracao do app (OV-123-C0), que nao diz nada para quem consulta.
-    numero_pedido_cliente: pedidoCliente || createCode,
+    numero_pedido_cliente: cabeNoLimite(pedidoCliente || createCode, LIMITE_OMIE.numeroPedidoCliente),
     dados_adicionais_nf: obs.externa,
   }
 
@@ -1137,7 +1170,7 @@ async function upsertOS(
     cCidPrestServ: cidadePrestacao, cCodCateg: '1.01.02',
     // Numero do pedido do cliente; cai no codigo de integracao so quando o
     // cliente nao informou o dele.
-    cNumPedido: pedidoCliente || createCode, nCodCC: contaCorrente(interatellCnpj),
+    cNumPedido: cabeNoLimite(pedidoCliente || createCode, LIMITE_OMIE.numeroPedidoCliente), nCodCC: contaCorrente(interatellCnpj),
     cDadosAdicNF: obs.externa,
   }
 
