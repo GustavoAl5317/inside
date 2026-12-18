@@ -19,6 +19,7 @@ import { camposFinanceirosCard, grupoMisto, naturezaInterna, partesDoGrupo, prod
 import { garanteNumerosOc } from '@/lib/oc-numbers-bitrix'
 import { aguardaFreio, freioDepois } from '@/lib/omie-freio'
 import { companyForBranch } from '@/lib/interatell-companies'
+import { formatCNPJ } from '@/lib/utils'
 import { filialDoServico, servicoOmie, temVenda } from '@/lib/omie-order-plan'
 import {
   paymentConditionMatches,
@@ -37,6 +38,7 @@ const OMIE_URL = {
   PEDIDOS_COMPRA: 'https://app.omie.com.br/api/v1/produtos/pedidocompra/',
   ORDEM_SERVICO:  'https://app.omie.com.br/api/v1/servicos/os/',
   SERVICOS:       'https://app.omie.com.br/api/v1/servicos/servico/',
+  CONTAS_CORRENTES: 'https://app.omie.com.br/api/v1/geral/contacorrente/',
 }
 
 const CC_BARUERI  = '1807556622'
@@ -222,6 +224,51 @@ function getCredentials(interatellCnpj: string) {
 
 function contaCorrente(interatellCnpj: string) {
   return digits(interatellCnpj) === digits(CNPJ_ES) ? CC_ES : CC_BARUERI
+}
+
+/**
+ * Linha com os dados bancários da filial, para "Dados Adicionais para a Nota
+ * Fiscal" da OS e da OV. O financeiro digitava à mão ao faturar.
+ *
+ * Banco, agência e conta vêm do cadastro da própria conta corrente no Omie (a
+ * mesma de contaCorrente), não de texto fixo: mudou lá, muda aqui. Em memória
+ * por uma hora. Sem resposta do Omie a nota sai sem a linha, e o log avisa.
+ */
+const cacheBanco = new Map<string, { em: number; linha: string }>()
+
+async function dadosBancarios(interatellCnpj: string, dealId: number): Promise<string> {
+  const cc = contaCorrente(interatellCnpj)
+  const guardado = cacheBanco.get(cc)
+  if (guardado && Date.now() - guardado.em < 60 * 60 * 1000) return guardado.linha
+
+  const res = await omieCall(interatellCnpj, OMIE_URL.CONTAS_CORRENTES, 'ListarContasCorrentes',
+    { pagina: 1, registros_por_pagina: 100, apenas_importado_api: 'N' }, dealId, 'createOSResult')
+  const conta = (res?.ListarContasCorrentes ?? []).find((c: any) => String(c?.nCodCC) === cc)
+  if (!conta?.codigo_agencia || !conta?.numero_conta_corrente) {
+    await addOmieRawLog({
+      transactionId: dealId, step: 'createOSResult', level: 'warning', runId: ctx().runId,
+      message: `Dados bancários da conta ${cc} não lidos do Omie: a nota sai sem eles. ${res?.faultstring ?? ''}`.trim(),
+      raw: { endpoint: OMIE_URL.CONTAS_CORRENTES, httpStatus: 0, requestBodyRaw: '', responseBodyRaw: '' },
+    }).catch(() => {})
+    return ''
+  }
+  const empresa = companyForBranch(digits(interatellCnpj) === digits(CNPJ_ES) ? 'es' : 'barueri')
+  const linha = [
+    `DADOS BANCÁRIOS: ${String(conta.descricao ?? '').trim().toUpperCase()} (${conta.codigo_banco})`,
+    `AGÊNCIA ${conta.codigo_agencia}`,
+    `CONTA CORRENTE ${conta.numero_conta_corrente}`,
+    `FAVORECIDO ${empresa.name}`,
+    `CNPJ ${formatCNPJ(empresa.cnpj)}`,
+  ].join(' - ')
+  cacheBanco.set(cc, { em: Date.now(), linha })
+  return linha
+}
+
+/** Texto externo da nota com a linha do banco no fim, sem repetir se já estiver lá. */
+function comDadosBancarios(texto: string, linha: string): string {
+  const t = String(texto ?? '').trimEnd()
+  if (!linha || /DADOS BANC[AÁ]RIOS/i.test(t)) return t
+  return t ? `${t}\n${linha}` : linha
 }
 
 /** Formata número de pedido Omie — API retorna com zeros à esquerda (ex: 000002601020200). */
@@ -1037,7 +1084,8 @@ async function upsertOV(
     // Numero do pedido de compra do cliente. Sem ele o Omie ficava com o codigo
     // de integracao do app (OV-123-C0), que nao diz nada para quem consulta.
     numero_pedido_cliente: cabeNoLimite(pedidoCliente || createCode, LIMITE_OMIE.numeroPedidoCliente),
-    dados_adicionais_nf: obs.externa,
+    // Texto que sai na nota, com os dados bancários da filial no fim.
+    dados_adicionais_nf: comDadosBancarios(obs.externa, await dadosBancarios(interatellCnpj, dealId)),
   }
 
   const lookupRetry = ctx().retryMax
@@ -1171,7 +1219,8 @@ async function upsertOS(
     // Numero do pedido do cliente; cai no codigo de integracao so quando o
     // cliente nao informou o dele.
     cNumPedido: cabeNoLimite(pedidoCliente || createCode, LIMITE_OMIE.numeroPedidoCliente), nCodCC: contaCorrente(interatellCnpj),
-    cDadosAdicNF: obs.externa,
+    // "Dados Adicionais para a Nota Fiscal", com os dados bancários da filial no fim.
+    cDadosAdicNF: comDadosBancarios(obs.externa, await dadosBancarios(interatellCnpj, dealId)),
   }
 
   // Resolve o serviço no cadastro do Omie (código interno numérico + dados fiscais).
