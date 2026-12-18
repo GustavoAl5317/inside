@@ -19,7 +19,6 @@ import { camposFinanceirosCard, grupoMisto, naturezaInterna, partesDoGrupo, prod
 import { garanteNumerosOc } from '@/lib/oc-numbers-bitrix'
 import { aguardaFreio, freioDepois } from '@/lib/omie-freio'
 import { companyForBranch } from '@/lib/interatell-companies'
-import { formatCNPJ } from '@/lib/utils'
 import { filialDoServico, servicoOmie, temVenda } from '@/lib/omie-order-plan'
 import {
   paymentConditionMatches,
@@ -252,14 +251,15 @@ async function dadosBancarios(interatellCnpj: string, dealId: number): Promise<s
     }).catch(() => {})
     return ''
   }
-  const empresa = companyForBranch(digits(interatellCnpj) === digits(CNPJ_ES) ? 'es' : 'barueri')
-  const linha = [
-    `DADOS BANCÁRIOS: ${String(conta.descricao ?? '').trim().toUpperCase()} (${conta.codigo_banco})`,
-    `AGÊNCIA ${conta.codigo_agencia}`,
-    `CONTA CORRENTE ${conta.numero_conta_corrente}`,
-    `FAVORECIDO ${empresa.name}`,
-    `CNPJ ${formatCNPJ(empresa.cnpj)}`,
-  ].join(' - ')
+  // Mesmo formato que o financeiro já digitava nas notas:
+  // "DADOS BANCARIOS: BANCO ITAU - AG: 3240 - C/C: 15.555-0".
+  // "Itaú Unibanco" → "BANCO ITAU"; "Banco do Brasil" fica inteiro.
+  const descricao = String(conta.descricao ?? '').trim()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
+  const banco = descricao.startsWith('BANCO ') ? descricao.slice(6) : descricao.split(/\s+/)[0]
+  const [numero, dv] = String(conta.numero_conta_corrente).split('-')
+  const contaFormatada = `${numero.replace(/\B(?=(\d{3})+(?!\d))/g, '.')}${dv ? `-${dv}` : ''}`
+  const linha = `DADOS BANCARIOS: BANCO ${banco} - AG: ${conta.codigo_agencia} - C/C: ${contaFormatada}`
   cacheBanco.set(cc, { em: Date.now(), linha })
   return linha
 }
